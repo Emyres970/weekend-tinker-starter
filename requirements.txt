@@ -1,0 +1,5 @@
+tinker>=0.43.0
+tml-renderers>=0.5.1
+torch>=2.5.0
+google-genai>=1.0.0
+python-dotenv>=1.0.0

@@ -1,0 +1,26 @@
+# Private personal writing & local artifacts (NEVER commit)
+data/my_writing/*
+!data/my_writing/.gitkeep
+data/private/*
+datasets/
+runs/
+arena/
+synth_cache/
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*.env
+*.key
+*.pem
+*.p12
+*.crt
+credentials.json
+secrets.*
+
+# Python & OS
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
