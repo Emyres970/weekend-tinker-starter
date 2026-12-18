@@ -137,13 +137,13 @@ button.primary{background:#1F5E3B;color:#fff;border-color:#1F5E3B}textarea{width
 <script>
 let M=[], R={}, REV=null;
 async function init(){const [d,r,ms]=await Promise.all([fetch('/api/deck').then(x=>x.json()),fetch('/api/ratings').then(x=>x.json()),fetch('/api/models').then(x=>x.json())]);
-M=d;R=r;document.getElementById('model').innerHTML=ms.map(x=>`<option value="${x.run_tag}">${x.run_tag}</option>`).join('');render();}
+M=d;R=r;document.getElementById('model').innerHTML=ms.map(x=>`<option value="${esc(x.run_tag)}">${esc(x.run_tag)}</option>`).join('');render();}
 async function vote(id,ch){R[id]={choice:ch};await fetch('/api/rate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({match_id:id,choice:ch})});render();}
 async function reveal(){REV=await fetch('/api/reveal').then(x=>x.json());render();}
 async function gen(){const out=document.getElementById('out');out.textContent='Generating on Tinker...';
 const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_tag:document.getElementById('model').value,mode:document.getElementById('mode').value,text:document.getElementById('inp').value})}).then(x=>x.json());
 out.textContent=res.output||('Error: '+res.error);}
-function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');}
 function render(){document.getElementById('board').innerHTML=REV?`<pre>${esc(JSON.stringify(REV.summary,null,2))}</pre>`:'';
 document.getElementById('matches').innerHTML=M.map(m=>`<div class="card"><strong>${esc(m.title)}</strong> (${esc(m.format)})
 <div class="grid"><div class="col"><b>${REV?esc(REV.key[m.match_id].model_a):'Draft A'}</b>\n\n${esc(m.draft_a)}</div>

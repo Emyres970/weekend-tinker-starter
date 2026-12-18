@@ -33,6 +33,7 @@ from style_metrics import score_model_suite
 
 PRICING = {
     "thinkingmachines/Inkling-2-Small": {"pre": 0.30, "samp": 1.00, "train": 1.50},
+    "thinkingmachines/Inkling-2-Mini": {"pre": 0.15, "samp": 0.50, "train": 0.75},
     "Qwen/Qwen3.8-27B": {"pre": 0.50, "samp": 3.50, "train": 4.103},
 }
 
@@ -175,6 +176,8 @@ def main():
 
     if not os.getenv("TINKER_API_KEY", "").strip():
         raise SystemExit("Missing TINKER_API_KEY in .env")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.run_tag):
+        raise SystemExit("Invalid --run-tag: use only letters, digits, underscores, and hyphens.")
     if args.base_model not in PRICING:
         raise SystemExit(f"Unsupported --base-model '{args.base_model}'. Supported: {', '.join(PRICING)}")
 
@@ -242,6 +245,7 @@ def main():
     # Save 24h-TTL Stage-A safety checkpoint (auto-cleaned right after Stage B!)
     s1_ckpt = tc.save_weights_for_sampler(name=f"{args.run_tag}_s1_tmp", ttl_seconds=86400).result(timeout=240).path
     s1_state = tc.save_state(name=f"{args.run_tag}_s1_state_tmp", ttl_seconds=86400).result(timeout=240).path
+    print(f"Saved 24h Stage-A checkpoint (recoverable if Stage B fails): {s1_ckpt}", flush=True)
     s1_samp = sc.create_sampling_client(model_path=s1_ckpt)
     if hasattr(s1_samp, "result"):
         s1_samp = s1_samp.result(timeout=60)

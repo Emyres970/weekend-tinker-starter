@@ -1,8 +1,18 @@
-# Weekend Tinker Starter: Train Your Own Personal Style Model
+# Weekend Tinker Starter: Fine-Tune Your Own Personal Writing Model
 
-A minimal, weekend-friendly starter kit for fine-tuning and preference-tuning an open-weights language model on your own writing using Thinking Machines Lab's [Tinker](https://thinkingmachines.ai/tinker) API, with no GPU clusters or ML infrastructure required.
+A minimal, weekend-friendly starter kit for fine-tuning and preference-tuning your own writing model using Thinking Machines Lab's [Tinker](https://thinkingmachines.ai/tinker) Python API, with no GPU clusters or ML infrastructure required.
 
-*Independent community starter kit; not affiliated with Thinking Machines Lab or Google.*
+*Built by Timour Kosters as the companion starter repo for "Fine-tune your own AI model this weekend". Independent open-source starter kit; not affiliated with Thinking Machines Lab or Google.*
+
+## TLDR: Hand This Repo to Your Coding Agent
+
+You do not need to read every line of code to try this. Clone this repo, drop 30-100+ of your own unedited `.md` or `.txt` writing samples into `data/my_writing/`, open your coding agent (Claude Code, Codex, Antigravity, Cursor, etc.), and paste these three steps:
+
+1. `"Read this repo's README and scripts/01_prepare_dataset.py. Turn my files in data/my_writing/ into training pairs without altering my writing, and keep a few separate documents held out for testing later."`
+2. `"Train a small LoRA using scripts/02_train_tinker_sft_dpo.py. Show me the settings and expected cost before running it."`
+3. `"Launch scripts/03_blind_arena_server.py and compare my saved model against the base model on held-out inputs with labels hidden. Also check whether it copies wording from training."`
+
+Also see the official [Tinker Quickstart](https://tinker-docs.thinkingmachines.ai/tinker/quickstart/), which is written specifically so coding agents can read and implement it.
 
 ## Requirements
 - **Python 3.11+** (required by `tml-renderers`)
@@ -23,8 +33,10 @@ A minimal, weekend-friendly starter kit for fine-tuning and preference-tuning an
 
 Using `thinkingmachines/Inkling-2-Small` (594B total / 17B active parameters per token, rank 32 LoRA; verify current pricing on Tinker):
 - **Dataset prep + on-policy sampling:** ~2 minutes, `~$0.10`
-- **Final 2-stage training run (~1,200–1,400 SFT examples, ~600 DPO pairs):** ~1.5–2 hours, **`~$7–$8`** (excludes exploratory runs and prep/eval calls)
+- **Basic supervised fine-tuning (SFT alone, ~1,240 examples):** **`~$4`**
+- **Full 2-stage training run (SFT + on-policy DPO):** ~1.5-2 hours, **`~$7-$8`** (excludes exploratory runs and prep/eval calls)
 - **Running the finished model on Tinker serverless:** under a tenth of a cent (**`<$0.001`**) per 500-word draft
+- **Lower-cost / free-tier experiments:** Pass `--base-model thinkingmachines/Inkling-2-Mini` (also supports `Qwen/Qwen3.8-27B`) to test the pipeline cheaply or on Tinker's free tier before running a full `Inkling-2-Small` job.
 
 ## Quickstart
 
@@ -49,7 +61,7 @@ Drop `.md` or `.txt` files you wrote yourself into `data/my_writing/` (this fold
 # Real run (uses only your writing in data/my_writing/):
 python scripts/01_prepare_dataset.py --input-dir data/my_writing
 
-# Optional offline/pipeline dry run using synthetic demo essays only:
+# Optional Tinker-free dry run using synthetic demo essays only (still calls Gemini API for prompt synthesis):
 # python scripts/01_prepare_dataset.py --input-dir data/example_demo --skip-onpolicy
 ```
 
