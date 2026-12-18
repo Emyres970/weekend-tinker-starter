@@ -71,9 +71,14 @@ def build_blind_deck() -> tuple[list[dict], dict]:
         mid = f"{run_tag}:M{idx:02d}"
         if rng.random() < 0.5:
             ma, mb, da, db = f"Trained ({run_tag})", f"Base ({d['base_model']})", tr["draft"], base[eid]["draft"]
+            oa, ob = tr.get("overlap") or {}, base[eid].get("overlap") or {}
         else:
             ma, mb, da, db = f"Base ({d['base_model']})", f"Trained ({run_tag})", base[eid]["draft"], tr["draft"]
-        matches.append({"match_id": mid, "title": tr["title"], "format": tr["format"], "prompt": tr["prompt"], "draft_a": da, "draft_b": db})
+            oa, ob = base[eid].get("overlap") or {}, tr.get("overlap") or {}
+        matches.append({
+            "match_id": mid, "title": tr["title"], "format": tr["format"], "prompt": tr["prompt"],
+            "draft_a": da, "draft_b": db, "overlap_a": oa, "overlap_b": ob,
+        })
         key[mid] = {"model_a": ma, "model_b": mb}
     return matches, key
 
@@ -125,7 +130,9 @@ HTML = """<!doctype html><html><head><meta charset="utf-8"><title>Blind A/B Aren
 .card{background:#fff;border:1px solid #E5DFD2;border-radius:16px;padding:20px;margin-bottom:18px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.col{border:1px solid #E5DFD2;border-radius:12px;padding:14px;white-space:pre-wrap;font-family:Georgia,serif;line-height:1.6}
 button{padding:8px 14px;border-radius:999px;border:1px solid #D5CFC2;background:#fff;cursor:pointer;font-weight:600;margin-right:6px}
-button.primary{background:#1F5E3B;color:#fff;border-color:#1F5E3B}textarea{width:100%;min-height:110px;padding:10px;border-radius:10px;border:1px solid #D5CFC2}</style></head>
+button.primary{background:#1F5E3B;color:#fff;border-color:#1F5E3B}textarea{width:100%;min-height:110px;padding:10px;border-radius:10px;border:1px solid #D5CFC2}
+.meta{font-size:12px;color:#5A5A55;margin-top:8px}.warn{color:#B83B22;font-weight:600}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+input.note{flex:1;min-width:220px;padding:8px 10px;border-radius:8px;border:1px solid #D5CFC2;font-size:13px}select.stars{padding:7px 10px;border-radius:8px;border:1px solid #D5CFC2}</style></head>
 <body><h1>Weekend Model — Blind A/B Arena &amp; Playground</h1>
 <div class="card"><h3>Live Draft Playground</h3>
 <select id="model"></select> <select id="mode"><option value="notes">Rough Notes → Prose</option><option value="rewrite">Rewrite Stiff Draft</option><option value="essay">Net-New Essay</option><option value="raw">Raw Prompt</option></select>
@@ -138,19 +145,22 @@ button.primary{background:#1F5E3B;color:#fff;border-color:#1F5E3B}textarea{width
 let M=[], R={}, REV=null;
 async function init(){const [d,r,ms]=await Promise.all([fetch('/api/deck').then(x=>x.json()),fetch('/api/ratings').then(x=>x.json()),fetch('/api/models').then(x=>x.json())]);
 M=d;R=r;document.getElementById('model').innerHTML=ms.map(x=>`<option value="${esc(x.run_tag)}">${esc(x.run_tag)}</option>`).join('');render();}
-async function vote(id,ch){R[id]={choice:ch};await fetch('/api/rate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({match_id:id,choice:ch})});render();}
+async function saveRating(id,patch){R[id]=Object.assign({},R[id]||{},patch);await fetch('/api/rate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({match_id:id},R[id]))});render();}
 async function reveal(){REV=await fetch('/api/reveal').then(x=>x.json());render();}
 async function gen(){const out=document.getElementById('out');out.textContent='Generating on Tinker...';
 const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_tag:document.getElementById('model').value,mode:document.getElementById('mode').value,text:document.getElementById('inp').value})}).then(x=>x.json());
 out.textContent=res.output||('Error: '+res.error);}
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');}
+function ovBadge(o){if(!o||o.max_copied_words===undefined)return '';return o.flagged_copy?`<span class="warn">Overlap alert: ${o.max_copied_words}w copied (${o.copied_sentences} sents)</span>`:`Overlap check: clean (max ${o.max_copied_words}w match)`;}
 function render(){document.getElementById('board').innerHTML=REV?`<pre>${esc(JSON.stringify(REV.summary,null,2))}</pre>`:'';
-document.getElementById('matches').innerHTML=M.map(m=>`<div class="card"><strong>${esc(m.title)}</strong> (${esc(m.format)})
-<div class="grid"><div class="col"><b>${REV?esc(REV.key[m.match_id].model_a):'Draft A'}</b>\n\n${esc(m.draft_a)}</div>
-<div class="col"><b>${REV?esc(REV.key[m.match_id].model_b):'Draft B'}</b>\n\n${esc(m.draft_b)}</div></div><br>
-<button class="${R[m.match_id]?.choice==='A'?'primary':''}" onclick="vote('${m.match_id}','A')">Pick A</button>
-<button class="${R[m.match_id]?.choice==='tie'?'primary':''}" onclick="vote('${m.match_id}','tie')">Tie</button>
-<button class="${R[m.match_id]?.choice==='B'?'primary':''}" onclick="vote('${m.match_id}','B')">Pick B</button></div>`).join('');}
+document.getElementById('matches').innerHTML=M.map(m=>{const r=R[m.match_id]||{};return `<div class="card"><strong>${esc(m.title)}</strong> (${esc(m.format)})
+<div class="grid"><div class="col"><b>${REV?esc(REV.key[m.match_id].model_a):'Draft A'}</b>\n\n${esc(m.draft_a)}<div class="meta">${ovBadge(m.overlap_a)}</div></div>
+<div class="col"><b>${REV?esc(REV.key[m.match_id].model_b):'Draft B'}</b>\n\n${esc(m.draft_b)}<div class="meta">${ovBadge(m.overlap_b)}</div></div></div>
+<div class="row"><button class="${r.choice==='A'?'primary':''}" onclick="saveRating('${m.match_id}',{choice:'A'})">Pick A</button>
+<button class="${r.choice==='tie'?'primary':''}" onclick="saveRating('${m.match_id}',{choice:'tie'})">Tie</button>
+<button class="${r.choice==='B'?'primary':''}" onclick="saveRating('${m.match_id}',{choice:'B'})">Pick B</button>
+<select class="stars" onchange="saveRating('${m.match_id}',{stars:Number(this.value)||null})"><option value="">Quality ★</option>${[5,4,3,2,1].map(n=>`<option value="${n}" ${r.stars===n?'selected':''}>${n}/5 ★</option>`).join('')}</select>
+<input class="note" placeholder="Quick note (e.g. repeated old story, nailed voice)..." value="${esc(r.note||'')}" onchange="saveRating('${m.match_id}',{note:this.value})" /></div></div>`;}).join('');}
 init();
 </script></body></html>"""
 
@@ -222,11 +232,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, b'{"error":"malformed JSON body"}')
             return
         if self.path == "/api/rate":
-            if "match_id" not in body or "choice" not in body:
-                self._send(400, b'{"error":"missing match_id or choice"}')
+            if "match_id" not in body:
+                self._send(400, b'{"error":"missing match_id"}')
                 return
             ratings = json.loads(RATINGS_PATH.read_text()) if RATINGS_PATH.exists() else {}
-            ratings[body["match_id"]] = {"choice": body["choice"]}
+            cur = ratings.get(body["match_id"], {})
+            if "choice" in body:
+                cur["choice"] = body["choice"]
+            if "stars" in body:
+                cur["stars"] = body["stars"]
+            if "note" in body:
+                cur["note"] = str(body["note"])[:500]
+            ratings[body["match_id"]] = cur
             RATINGS_PATH.write_text(json.dumps(ratings, indent=2), encoding="utf-8")
             self._send(200, b'{"ok":true}')
         elif self.path == "/api/generate":

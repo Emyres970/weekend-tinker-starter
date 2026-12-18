@@ -210,7 +210,8 @@ def main():
     ap.add_argument("--base-model", default="thinkingmachines/Inkling-2-Small")
     ap.add_argument("--synth-model", default="gemini-3.5-flash-lite")
     ap.add_argument("--max-onpolicy", type=int, default=400)
-    ap.add_argument("--skip-onpolicy", action="store_true", help="Skip Tinker sampling (offline dry run)")
+    ap.add_argument("--holdout-frac", type=float, default=0.10, help="Fraction of whole documents held out for unseen testing (when >=4 files)")
+    ap.add_argument("--skip-onpolicy", action="store_true", help="Skip Tinker sampling (Tinker-free dry run; still calls Gemini API)")
     args = ap.parse_args()
 
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -225,10 +226,21 @@ def main():
     if not paths:
         raise SystemExit(f"No .md/.txt files found in {args.input_dir}. Add your writing or pass --include-demo.")
 
+    # Hold out whole documents for unseen evaluation when enough files exist
+    rng = random.Random(42)
+    shuffled_paths = list(paths)
+    rng.shuffle(shuffled_paths)
+    holdout_n = max(1, int(round(len(shuffled_paths) * args.holdout_frac))) if (args.holdout_frac > 0 and len(shuffled_paths) >= 4) else 0
+    holdout_paths = sorted(shuffled_paths[:holdout_n])
+    train_paths = sorted(shuffled_paths[holdout_n:])
+
     chunks = []
-    for p in paths:
+    for p in train_paths:
         chunks.extend(chunk_document(p))
-    print(f"Loaded {len(chunks)} pure-human chunks from {len(paths)} files.", flush=True)
+    holdout_chunks = []
+    for p in holdout_paths:
+        holdout_chunks.extend(chunk_document(p)[:1])
+    print(f"Loaded {len(chunks)} train chunks from {len(train_paths)} files (held out {len(holdout_paths)} whole docs / {len(holdout_chunks)} unseen prompts).", flush=True)
 
     cache_dir = ROOT / "synth_cache"
     data_dir = ROOT / "datasets"
@@ -294,6 +306,24 @@ def main():
         "pairs": pairs,
     }, indent=2), encoding="utf-8")
     print(f"Saved DPO dataset ({len(pairs)} pairs) -> {dpo_path}", flush=True)
+
+    # Save held-out unseen evaluation prompts (never trained on!)
+    heldout_prompts = []
+    if holdout_chunks:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+            hfuts = [ex.submit(synth_input, gc, hc, "rough_notes", cache_dir, args.synth_model) for hc in holdout_chunks[:6]]
+            for idx, fut in enumerate(concurrent.futures.as_completed(hfuts), 1):
+                res = fut.result()
+                if res:
+                    heldout_prompts.append({
+                        "id": f"heldout_{idx:02d}_{res['id']}",
+                        "format": "heldout_notes",
+                        "title": f"Held-out doc: {res.get('title', 'unseen')}",
+                        "prompt": res["prompt"],
+                    })
+    heldout_path = data_dir / "heldout_eval.json"
+    heldout_path.write_text(json.dumps({"heldout_files": [p.name for p in holdout_paths], "prompts": heldout_prompts}, indent=2), encoding="utf-8")
+    print(f"Saved held-out unseen eval set ({len(heldout_prompts)} prompts) -> {heldout_path}", flush=True)
 
 
 if __name__ == "__main__":

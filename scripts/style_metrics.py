@@ -46,6 +46,51 @@ def score_draft(text: str) -> dict:
     }
 
 
+def _norm_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def compute_training_overlap(draft: str, train_texts: list[str], ngram_n: int = 8) -> dict:
+    """Check whether a generated draft copies long verbatim phrases or sentences from training texts."""
+    train_ngrams: set[tuple[str, ...]] = set()
+    train_sents: set[str] = set()
+    for t in train_texts:
+        ws = _norm_words(t)
+        for i in range(max(0, len(ws) - ngram_n + 1)):
+            train_ngrams.add(tuple(ws[i : i + ngram_n]))
+        for s in re.split(r"[.!?]+", t):
+            ns = " ".join(_norm_words(s))
+            if len(ns.split()) >= 7:
+                train_sents.add(ns)
+
+    d_words = _norm_words(draft)
+    hits = 0
+    max_run = 0
+    cur_run = 0
+    for i in range(max(0, len(d_words) - ngram_n + 1)):
+        if tuple(d_words[i : i + ngram_n]) in train_ngrams:
+            hits += 1
+            cur_run = (cur_run + 1) if cur_run else ngram_n
+            if cur_run > max_run:
+                max_run = cur_run
+        else:
+            cur_run = 0
+
+    copied_sents = []
+    for s in re.split(r"[.!?]+", draft):
+        ns = " ".join(_norm_words(s))
+        if len(ns.split()) >= 7 and ns in train_sents:
+            copied_sents.append(s.strip())
+
+    return {
+        "ngram_n": ngram_n,
+        "copied_ngram_hits": hits,
+        "max_copied_words": max_run,
+        "copied_sentences": len(copied_sents),
+        "flagged_copy": max_run >= 12 or len(copied_sents) > 0,
+    }
+
+
 def score_model_suite(drafts: list[str]) -> dict:
     rows = [score_draft(d) for d in drafts if d.strip()]
     n = max(len(rows), 1)
@@ -57,6 +102,16 @@ def score_model_suite(drafts: list[str]) -> dict:
         "negation_drafts": sum(1 for r in rows if r["negations"] > 0),
         "cliche_total": sum(r["cliches"] for r in rows),
         "mean_sent_std": round(sum(r["sent_std"] for r in rows) / n, 1),
+    }
+
+
+def score_overlap_suite(drafts: list[str], train_texts: list[str], ngram_n: int = 8) -> dict:
+    rows = [compute_training_overlap(d, train_texts, ngram_n=ngram_n) for d in drafts if d.strip()]
+    return {
+        "n": len(rows),
+        "flagged_copy_drafts": sum(1 for r in rows if r["flagged_copy"]),
+        "max_copied_words": max((r["max_copied_words"] for r in rows), default=0),
+        "copied_sentences_total": sum(r["copied_sentences"] for r in rows),
     }
 
 

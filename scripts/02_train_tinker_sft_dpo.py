@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Step 2: Two-stage Tinker trainer (Stage A: 2-epoch SFT -> Stage B: Exact On-Policy Contrastive DPO).
+"""Step 2: Two-stage Tinker trainer (Stage A: 2-epoch SFT -> Stage B: Contrastive DPO against base outputs).
 
 Built-in safeguards:
   - Pre-run estimated cost cap (--max-usd) using 2.1x custom-DPO token accounting (prep/eval billed separately)
   - 24h auto-expiring Stage-A safety checkpoint (auto-deleted immediately on completion)
   - Checkpoint metadata saved immediately after training (before evals)
-  - Cached, retried exact reference logprobs (batch_size=8, timeout=240s)
-  - Automatic style metrics evaluation on held-out generic prompts
+  - Cached, retried reference logprobs (batch_size=8, timeout=240s)
+  - Automatic style metrics + verbatim training-copy overlap check on unseen & held-out prompts
 """
 from __future__ import annotations
 
@@ -29,11 +29,12 @@ from tml_renderers import chat, renderers, tinker as tml_tinker
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from style_metrics import score_model_suite
+from style_metrics import compute_training_overlap, score_model_suite, score_overlap_suite
 
 PRICING = {
     "thinkingmachines/Inkling-2-Small": {"pre": 0.30, "samp": 1.00, "train": 1.50},
     "thinkingmachines/Inkling-2-Mini": {"pre": 0.15, "samp": 0.50, "train": 0.75},
+    "thinkingmachines/Inkling-2-Mini:peft:65536:free": {"pre": 0.0, "samp": 0.0, "train": 0.0},
     "Qwen/Qwen3.8-27B": {"pre": 0.50, "samp": 3.50, "train": 4.103},
 }
 
@@ -250,7 +251,7 @@ def main():
     if hasattr(s1_samp, "result"):
         s1_samp = s1_samp.result(timeout=60)
 
-    # Stage B: Exact On-Policy Contrastive DPO
+    # Stage B: Contrastive DPO against base outputs
     if dpo_pairs:
         ref_lps = compute_ref_logprobs(s1_samp, dpo_pairs, runs_dir / f"ref_lps_{args.run_tag}.json")
         for pr, (rc, rr) in zip(dpo_pairs, ref_lps):
@@ -318,14 +319,31 @@ def main():
         base_samp = base_samp.result(timeout=60)
 
     sys_p = sft_raw[0]["system"]
-    eval_trained = sample_eval(final_samp, renderer, DEFAULT_EVAL_PROMPTS, args.base_model, sys_p)
-    eval_base = sample_eval(base_samp, renderer, DEFAULT_EVAL_PROMPTS, args.base_model, sys_p)
+    eval_prompts = list(DEFAULT_EVAL_PROMPTS)
+    heldout_p = ROOT / "datasets/heldout_eval.json"
+    if heldout_p.exists():
+        try:
+            hp = json.loads(heldout_p.read_text(encoding="utf-8")).get("prompts", [])
+            eval_prompts = hp[:4] + eval_prompts
+        except Exception:
+            pass
+
+    eval_trained = sample_eval(final_samp, renderer, eval_prompts, args.base_model, sys_p)
+    eval_base = sample_eval(base_samp, renderer, eval_prompts, args.base_model, sys_p)
+    train_texts = [e["target_human"] for e in sft_raw]
+    for r in eval_trained:
+        r["overlap"] = compute_training_overlap(r["draft"], train_texts)
+    for r in eval_base:
+        r["overlap"] = compute_training_overlap(r["draft"], train_texts)
+
     print("Trained style metrics:", json.dumps(score_model_suite([r["draft"] for r in eval_trained])))
     print("Base style metrics:   ", json.dumps(score_model_suite([r["draft"] for r in eval_base])))
+    print("Trained copy overlap: ", json.dumps(score_overlap_suite([r["draft"] for r in eval_trained], train_texts)))
 
     out["wall_s"] = round(time.time() - t0, 1)
     out["eval_trained"] = eval_trained
     out["eval_base"] = eval_base
+    out["overlap_summary"] = score_overlap_suite([r["draft"] for r in eval_trained], train_texts)
     out_p.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(f"Saved run summary -> {out_p}", flush=True)
 
